@@ -30,9 +30,9 @@ import base64
 import configparser
 import json
 import logging
-import logging.handlers
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -41,10 +41,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 
 APP_NAME = "校园网自动登录"
-APP_VERSION = "1.0.6"
+APP_VERSION = "1.0.7"
 
 
 def is_frozen() -> bool:
@@ -374,9 +375,68 @@ def load_config(path: Path, create_if_missing: bool = True) -> Config:
 # --------------------------------------------------------------------------- #
 # 日志
 # --------------------------------------------------------------------------- #
+@contextmanager
+def _log_lock(path: Path):
+    # 单独锁定一个字节，避免 Windows 的强制锁阻塞 GUI 读取日志。
+    with path.open("a+b") as lock:
+        lock.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield  # 关闭文件时释放锁，包括异常退出的情况。
+
+
+class CampusLogHandler(logging.Handler):
+    """GUI 和守护进程共用日志。复制后截断，避免重命名 Windows 上被打开的文件。"""
+
+    def __init__(self, path: Path, max_bytes: int, backups: int):
+        super().__init__()
+        self.path = path
+        self.max_bytes = max_bytes
+        self.backups = backups
+
+    def _rotate(self, stream) -> None:
+        # 完整写出备份后才能清空原文件。备份被占用时保留原文件。
+        pending = Path(f"{self.path}.tmp")
+        stream.seek(0)
+        with pending.open("wb") as target:
+            shutil.copyfileobj(stream, target)
+        for index in range(self.backups - 1, 0, -1):
+            previous = Path(f"{self.path}.{index}")
+            if previous.exists():
+                previous.replace(f"{self.path}.{index + 1}")
+        pending.replace(f"{self.path}.1")
+        stream.truncate(0)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            data = (self.format(record) + os.linesep).encode("utf-8")
+            with _log_lock(Path(f"{self.path}.lock")), self.path.open("a+b") as stream:
+                size = stream.seek(0, os.SEEK_END)
+                if (size and self.max_bytes > 0 and self.backups > 0
+                        and size + len(data) >= self.max_bytes):
+                    try:
+                        self._rotate(stream)
+                    except OSError:
+                        # 本次先追加，下次写入时重新尝试轮转。
+                        stream.seek(0, os.SEEK_END)
+                        stream.write(data)
+                        self.handleError(record)
+                        return
+                stream.seek(0, os.SEEK_END)
+                stream.write(data)
+        except Exception:
+            self.handleError(record)
+
+
 def setup_logging(cfg: Config, verbose: bool) -> None:
     log.setLevel(logging.DEBUG)
-    log.handlers.clear()
+    for handler in log.handlers[:]:
+        log.removeHandler(handler)
+        handler.close()
     fmt = logging.Formatter("%(asctime)s [%(levelname)-7s] %(message)s", "%Y-%m-%d %H:%M:%S")
 
     log_path = Path(cfg.log_file)
@@ -384,12 +444,7 @@ def setup_logging(cfg: Config, verbose: bool) -> None:
         log_path = APP_DIR / log_path
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
-    file_handler = logging.handlers.RotatingFileHandler(
-        log_path,
-        maxBytes=cfg.log_max_bytes,
-        backupCount=cfg.log_backup_count,
-        encoding="utf-8",
-    )
+    file_handler = CampusLogHandler(log_path, cfg.log_max_bytes, cfg.log_backup_count)
     file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(fmt)
     log.addHandler(file_handler)
