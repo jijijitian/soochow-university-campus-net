@@ -1,0 +1,29 @@
+[package]
+name = "campus-autologin"
+version = "2.0.0"
+edition = "2021"
+license = "MIT"
+description = "苏州大学校园网自动登录"
+
+[dependencies]
+serde_json = "1"
+percent-encoding = "2"
+encoding_rs = "0.8"
+windows = { version = "0.58", features = ["Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi_Common", "Foundation_Numerics"] }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Networking_WinSock",
+  "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Storage_FileSystem",
+  "Win32_System_Time", "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_System_Registry",
+  "Win32_System_Threading", "Win32_Security", "Win32_System_Com", "Win32_Graphics_Gdi",
+  "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse"
+] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

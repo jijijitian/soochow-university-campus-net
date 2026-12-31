@@ -18,6 +18,8 @@ stop.request
 startup-error.log
 
 # 打包中间产物
+target/
+*.ini.tmp
 .build/
 
 # 测试与临时文件
